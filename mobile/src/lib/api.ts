@@ -4,6 +4,9 @@ import { Platform } from 'react-native';
 /** Port that `bin/rails server` listens on. */
 const RAILS_PORT = 3000;
 
+/** How long to wait for the API before giving up on a request. */
+const REQUEST_TIMEOUT_MS = 10_000;
+
 /**
  * Where the Rails API lives.
  *
@@ -73,10 +76,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     );
   }
 
+  // A host that drops packets rather than refusing the connection would
+  // otherwise leave the caller waiting forever.
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
+      signal: controller.signal,
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
@@ -86,13 +95,36 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch {
     // fetch only rejects on transport failure, which here almost always means
     // Rails is not running or is not reachable from this device.
-    throw new ApiError(`Could not reach the Rails server at ${API_BASE_URL}.`, 0);
+    throw new ApiError(
+      controller.signal.aborted
+        ? `The Rails server at ${API_BASE_URL} did not respond within ${REQUEST_TIMEOUT_MS / 1000}s.`
+        : `Could not reach the Rails server at ${API_BASE_URL}.`,
+      0
+    );
+  } finally {
+    clearTimeout(timeout);
   }
 
   if (response.status === 204) return undefined as T;
 
   const body = await response.text();
-  const payload = body ? JSON.parse(body) : null;
+
+  let payload: any = null;
+  if (body) {
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      // Not every failure comes back as JSON. Host Authorization rejects an
+      // unknown hostname with an HTML 403, and an unhandled exception renders
+      // the HTML error page. Letting the SyntaxError escape would surface both
+      // as a bare "Something went wrong", hiding the one detail that explains
+      // them: the status.
+      throw new ApiError(
+        `${API_BASE_URL} answered ${response.status} with a non-JSON body. Check the Rails log.`,
+        response.status
+      );
+    }
+  }
 
   if (!response.ok) {
     throw new ApiError(
