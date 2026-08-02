@@ -136,9 +136,10 @@ only affects the web target; native builds are not subject to CORS.
 ## Tests
 
 ```sh
-bin/rails test                  # Rails
-bin/ci                          # everything CI runs: rubocop, brakeman, audits, tests
-cd mobile && npx tsc --noEmit   # TypeScript
+bin/rails test                    # Rails
+bin/ci                            # everything CI runs: rubocop, brakeman, audits, tests
+cd mobile && npm run typecheck    # TypeScript
+cd mobile && npm run lint         # ESLint
 ```
 
 Rubocop, Brakeman and the Docker build context all skip `mobile/`, since its
